@@ -67,7 +67,37 @@ UDP_BITRATE_MBPS = 10.0
 # camera is not using. The dashboard "Mbps" sets this total when TRAFFIC_MODE="total".
 TOTAL_TARGET_MBPS = 25.0
 TRAFFIC_MODE = "total"          # "total" (camera+udp = target) | "udp" (udpgen fixed rate)
-TARGET_TO_IP = next((item['to_ip'] for item in TO_IP_LIST if item['to_id'] == to_id), None)
+# by NICT_01: eth0 (MQoS tunnel) and wlan0 (Wi-Fi AP2) use different TO IP tables.
+TO_IP_LIST_ETH = [
+    {"to_id": 2, "to_ip": "192.168.25.17"},
+    {"to_id": 3, "to_ip": "192.168.25.18"},
+    {"to_id": 4, "to_ip": "192.168.25.19"},
+    {"to_id": 5, "to_ip": "192.168.25.20"},
+    {"to_id": 6, "to_ip": "192.168.25.21"},
+    {"to_id": 7, "to_ip": "192.168.25.22"},
+    {"to_id": 8, "to_ip": "192.168.25.23"},
+    {"to_id": 9, "to_ip": "192.168.25.24"},
+]
+TARGET_TO_IP_WIFI = next((item['to_ip'] for item in TO_IP_LIST if item['to_id'] == to_id), None)
+TARGET_TO_IP_ETH = next((item['to_ip'] for item in TO_IP_LIST_ETH if item['to_id'] == to_id), None)
+TARGET_TO_IP = TARGET_TO_IP_ETH  # by NICT_01: initial uplink is eth0
+
+
+def select_to_destination(iface):
+    """by NICT_01: select destination for eth0 or wlan0 and remove old host route."""
+    global TARGET_TO_IP
+    destination = TARGET_TO_IP_WIFI if iface == USE_INTERFACE_WLAN else TARGET_TO_IP_ETH
+    if not destination:
+        raise ValueError(f"TO IP not configured for to_id={to_id}, iface={iface}")
+    if TARGET_TO_IP != destination:
+        old_destination = TARGET_TO_IP
+        if old_destination:
+            sh(["sudo", "ip", "route", "del", f"{old_destination}/32"], check=False)
+        TARGET_TO_IP = destination
+        # by NICT_01: prevent mixing iptables counter values from two destinations.
+        video_meter.update({"mbps": 0.0, "bytes": None, "t": None, "ok": False})
+        print(f"[TO] destination changed: {old_destination} -> {destination} ({iface})")
+    return destination
 
 # 인터페이스별 GW 오버라이드
 GW_OVERRIDE = {
@@ -443,6 +473,8 @@ def handover_ap(target_bssid):
 
         print(f"[HO] Camera bind_ip={new_ip}, UDP iface={USE_INTERFACE_WLAN}")
 
+        # by NICT_01: Wi-Fi AP2 uses the original 10.100.30.x destination table.
+        select_to_destination(USE_INTERFACE_WLAN)
         # 라우트 및 경로 전환
         route_replace_host(TARGET_TO_IP, USE_INTERFACE_WLAN)
         if camera: camera.start(iface=USE_INTERFACE_WLAN, bind_ip=new_ip)
@@ -574,6 +606,8 @@ def command(data):
             print(f"[{robot_id}] Handover ID is 0 → Use eth0, no Wi-Fi handover")
             iface = USE_INTERFACE_ETH
             local_ip = get_ip_from_interface(iface)
+            # by NICT_01: eth0 uses MQoS tunneling destination addresses.
+            select_to_destination(iface)
             # 스트림 목적지 라우트 eth0으로 강제
             route_replace_host(TARGET_TO_IP, iface)
             if camera: camera.start(iface=iface, bind_ip=local_ip)
@@ -982,7 +1016,9 @@ def uplink_guard_loop():
                     print(f"[Uplink] re-associate failed: {e}")
                 continue
             print("[Uplink] wifi2 lost -> falling back to eth0 (module path)")
-            sh(["sudo", "ip", "route", "del", f"{TARGET_TO_IP}/32"], check=False)
+            # by NICT_01: restore MQoS tunnel destination on fallback.
+            select_to_destination(USE_INTERFACE_ETH)
+            route_replace_host(TARGET_TO_IP, USE_INTERFACE_ETH)
             udpgen.update(iface=USE_INTERFACE_ETH)
             if camera:
                 camera.start(iface=USE_INTERFACE_ETH, bind_ip=get_ip_from_interface(USE_INTERFACE_ETH))
@@ -1017,13 +1053,20 @@ def set_uplink(data):
             # module path: drop the wlan0 host-route so data falls back to the
             # default route (eth0 -> module), which OCACDB steers L5G vs WiFi1.
             iface = USE_INTERFACE_ETH
+            # by NICT_01: remove Wi-Fi route and switch to MQoS tunnel destination.
+            select_to_destination(iface)
             sh(["sudo", "ip", "route", "del", f"{TARGET_TO_IP}/32"], check=False)
         else:
             print(f"[Uplink] unknown path: {path}")
             return
+        # by NICT_01: Wi-Fi AP2 -> original table; eth0 -> MQoS tunnel table.
+        select_to_destination(iface)
         ip = get_ip_from_interface(iface)
         if path == "wifi2":
             route_replace_host(TARGET_TO_IP, iface)
+        # by NICT_01: restart GStreamer to apply changed destination (UDP reads TARGET_TO_IP each loop).
+        if camera:
+            camera.start(iface=iface, bind_ip=ip)
         try:
             udpgen.update(iface=iface)
         except Exception:
@@ -1228,6 +1271,7 @@ def main():
     # 2) 초기 스트림은 eth0 사용
     default_iface = USE_INTERFACE_ETH
     default_ip = get_ip_from_interface(default_iface)
+    # by NICT_01: initial eth0 stream uses MQoS tunnel destination.
     route_replace_host(TARGET_TO_IP, default_iface)
     if camera:
         camera.start(iface=default_iface, bind_ip=default_ip)
