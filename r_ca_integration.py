@@ -996,7 +996,7 @@ def uplink_guard_loop():
     while True:
         time.sleep(UPLINK_GUARD_S)
         try:
-            if uplink_path != "wifi2":
+            if uplink_path != "wifi2" or globals().get("uplink_iface") != USE_INTERFACE_WLAN:
                 lost_since = None
                 continue
             if _wlan0_route_ok():
@@ -1034,14 +1034,15 @@ def uplink_guard_loop():
 @sio.event
 def set_uplink(data):
     """Switch the robot's data uplink path (robot_id-filtered).
-    payload: {robot_id, path: 'l5g'|'wifi1'|'wifi2', ssid?, bssid?, password?}
-      l5g / wifi1 -> route data via eth0 (module; OCACDB handles L5G vs WiFi1)
-      wifi2       -> route data via wlan0 (robot's own Wi-Fi)"""
+    payload: {robot_id, path: 'l5g'|'wifi1'|'wifi2', mode?, ssid?, bssid?, password?}
+      mode 'hybrid' (default): l5g/wifi1 -> eth0 (module; OCACDB); wifi2 -> wlan0 (robot's own Wi-Fi)
+      mode 'nwif_all'        : l5g/wifi1/wifi2 ALL -> eth0; the CA terminal selects the network via NW-IF"""
     if not isinstance(data, dict) or str(data.get("robot_id")) != str(robot_id):
         return
     path = data.get("path")
+    mode = data.get("mode", "hybrid")
     try:
-        if path == "wifi2":
+        if path == "wifi2" and mode != "nwif_all":
             ssid = data.get("ssid", ROBOT_WIFI_SSID)
             bssid = data.get("bssid", ROBOT_WIFI_BSSID)
             if not ensure_wlan_connected(ssid, bssid, data.get("password")):
@@ -1049,9 +1050,10 @@ def set_uplink(data):
                                         "ok": False, "detail": "wlan0 not connected"})
                 return
             iface = USE_INTERFACE_WLAN
-        elif path in ("l5g", "wifi1"):
-            # module path: drop the wlan0 host-route so data falls back to the
-            # default route (eth0 -> module), which OCACDB steers L5G vs WiFi1.
+        elif path in ("l5g", "wifi1") or (path == "wifi2" and mode == "nwif_all"):
+            # module path (eth0): in nwif_all the CA terminal selects WiFi2 too,
+            # so the robot just routes over eth0. drop the wlan0 host-route so
+            # data falls back to the default route (eth0 -> module).
             iface = USE_INTERFACE_ETH
             # by NICT_01: remove Wi-Fi route and switch to MQoS tunnel destination.
             select_to_destination(iface)
@@ -1059,10 +1061,10 @@ def set_uplink(data):
         else:
             print(f"[Uplink] unknown path: {path}")
             return
-        # by NICT_01: Wi-Fi AP2 -> original table; eth0 -> MQoS tunnel table.
+        # by NICT_01: Wi-Fi AP2 (wlan0) -> original table; eth0 -> MQoS tunnel table.
         select_to_destination(iface)
         ip = get_ip_from_interface(iface)
-        if path == "wifi2":
+        if iface == USE_INTERFACE_WLAN:
             route_replace_host(TARGET_TO_IP, iface)
         # by NICT_01: restart GStreamer to apply changed destination (UDP reads TARGET_TO_IP each loop).
         if camera:
@@ -1072,9 +1074,10 @@ def set_uplink(data):
         except Exception:
             pass
         got = sh(["ip", "route", "get", TARGET_TO_IP], check=False, capture=True)
-        print(f"[Uplink] path={path} -> data via {iface} (ip={ip}) route={got}")
+        print(f"[Uplink] path={path} mode={mode} -> data via {iface} (ip={ip}) route={got}")
         globals()["uplink_path"] = path
-        sio.emit("uplink_ack", {"robot_id": str(robot_id), "path": path,
+        globals()["uplink_iface"] = iface
+        sio.emit("uplink_ack", {"robot_id": str(robot_id), "path": path, "mode": mode,
                                 "iface": iface, "ip": ip, "ok": True})
     except Exception as e:
         print(f"[Uplink] set_uplink error: {e}")
