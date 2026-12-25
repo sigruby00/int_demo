@@ -112,7 +112,11 @@ class Sampler(Node):
         self.create_subscription(UInt16, "/ros_robot_controller/battery",
                                  self._battery, q1)
         self.create_subscription(Imu, "/imu", self._imu, q1)
-        self.create_subscription(LaserScan, SCAN_TOPIC, self._scan, q1)
+        # best-effort matches both reliable (MentorPi image) and best-effort
+        # (ldlidar_node on the native image) scan publishers
+        qbe = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT,
+                         history=HistoryPolicy.KEEP_LAST, depth=1)
+        self.create_subscription(LaserScan, SCAN_TOPIC, self._scan, qbe)
         # localisation without a TF listener (a Python TransformListener eats
         # every /tf message: 100 Hz ekf + wheels + amcl -> ~15-30% of a core).
         # AMCL (/amcl_pose) and slam_toolbox (/pose) publish map->base at their
@@ -157,8 +161,10 @@ class Sampler(Node):
         100 Hz /tf listener in Python) and use it as the localisation sample."""
         import subprocess
         try:
-            out = subprocess.run(["ros2", "run", "tf2_ros", "tf2_echo", "map", BASE_FRAME],
-                                 capture_output=True, text=True, timeout=5).stdout
+            # tf2_echo never exits on its own: let `timeout` end it after 4 s and
+            # parse whatever it printed (first sample arrives within ~1-2 s)
+            out = subprocess.run(["timeout", "4", "ros2", "run", "tf2_ros", "tf2_echo", "map", BASE_FRAME],
+                                 capture_output=True, text=True, timeout=8).stdout
         except Exception:
             return False
         x = y = yaw = None
