@@ -62,6 +62,19 @@ def rrc_target():
     return None
 
 
+def lidar_target():
+    """Current LiDAR serial node behind the udev name /dev/lidar (None = absent or
+    no udev rule). A changed target means the LiDAR re-enumerated on USB (seen twice
+    on CA3 2026-12-25 after Pi under-voltage): the driver keeps a dead fd and the scan
+    topic goes silent until the stack is restarted."""
+    if os.path.exists("/dev/lidar"):
+        try:
+            return os.path.realpath("/dev/lidar")
+        except Exception:
+            return "/dev/lidar"
+    return None
+
+
 def stop_burst(seconds):
     t0 = time.time(); n = 0
     while time.time() - t0 < seconds:
@@ -72,22 +85,29 @@ def stop_burst(seconds):
 
 
 def main():
-    last = rrc_target(); armed_at = time.time(); events = 0
-    log(f"armed: /dev/rrc -> {last}, link-dead threshold {LINK_DEAD_S}s")
+    last = rrc_target(); last_lidar = lidar_target(); armed_at = time.time(); events = 0
+    log(f"armed: /dev/rrc -> {last}, /dev/lidar -> {last_lidar}, link-dead threshold {LINK_DEAD_S}s")
     while True:
         time.sleep(0.5)
         cur = rrc_target()
+        cur_lidar = lidar_target()
         st = state()
         tel_age = time.time() - (st.get("updated") or 0)
         bat_age = st.get("battery_age")
         reenum = cur != last and cur is not None
+        lidar_reenum = (last_lidar is not None and cur_lidar is not None and cur_lidar != last_lidar)
         link_dead = (tel_age < 2.0 and bat_age is not None and bat_age > LINK_DEAD_S)
-        if not (reenum or link_dead):
+        if not (reenum or link_dead or lidar_reenum):
             continue
         events += 1
-        why = f"/dev/rrc moved {last} -> {cur}" if reenum else f"battery reports stale {bat_age}s (controller lost the board)"
-        log(f"MOTOR BOARD LINK LOST ({why}) -> stop frames + mission stop")
-        last = cur
+        if reenum:
+            why = f"/dev/rrc moved {last} -> {cur}"
+        elif lidar_reenum:
+            why = f"/dev/lidar moved {last_lidar} -> {cur_lidar} (LiDAR re-enumerated, scan dead)"
+        else:
+            why = f"battery reports stale {bat_age}s (controller lost the board)"
+        log(f"{'LIDAR' if lidar_reenum and not reenum else 'MOTOR BOARD'} LINK LOST ({why}) -> stop frames + mission stop")
+        last = cur; last_lidar = cur_lidar
         log("mission stop:", post("/api/mission/stop"))
         n = stop_burst(RECOVER_S); log(f"{n} stop frames sent to {cur}")
         log(f"restarting {platform.stack_name()}" + ("" if platform.NATIVE else " + bringup (start_node)") + "...")

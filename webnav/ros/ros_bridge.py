@@ -367,6 +367,8 @@ class CommandReceiver(Node):
         self.WD_MOVING_ANG = 0.05     # rad/s  it mirrors odom_publisher's last cmd)
         self.WD_GYRO = 0.15           # rad/s  real rotation while commanded zero
         self.WD_ZERO_RESEND = (0.15, 0.4, 0.8)   # s after a zero: resend it (lost-packet insurance)
+        self.WD_OWN_STOP_S = 3.0      # s: act on 'still moving after zero' only this long after a zero WE saw
+        self._wd_ext_logged = 0.0
         self._wd_zero_at = 0.0
         self._wd_zero_sent = 0
         self._wd_world_since = 0.0
@@ -589,9 +591,20 @@ class CommandReceiver(Node):
             self._wd_stale_fired = True               # -> our own zero re-arms via _wd_cmd
             self._wd_stop(f"no velocity command for {age:.1f}s while commanded to move", moving)
         elif not self._wd_last_cmd_nonzero and moving and age > self.WD_ZERO_GRACE:
-            why = ("robot still moving after a zero/no command "
-                   f"(odom={odom_moving} gyro={self.sampler.gyro_z:.2f} lidar_d={lm if lm is None else round(lm, 3)})")
-            self._wd_stop(why, moving)
+            # only react to a stop WE observed (teleop / nav2 zero within WD_OWN_STOP_S):
+            # that is the lost-stop-packet case this guard exists for. Motion with no
+            # command seen at all comes from a publisher this node does not receive
+            # (dock/undock scripts, a fresh DDS participant): injecting zeros there only
+            # fights the script (seen 2026-12-25: undock/dock BLOCKED) -> log, don't act.
+            if self._wd_zero_at and now - self._wd_zero_at < self.WD_OWN_STOP_S:
+                why = ("robot still moving after a zero/no command "
+                       f"(odom={odom_moving} gyro={self.sampler.gyro_z:.2f} lidar_d={lm if lm is None else round(lm, 3)})")
+                self._wd_stop(why, moving)
+            elif now - self._wd_ext_logged > 10.0:
+                self._wd_ext_logged = now
+                self.get_logger().info(
+                    f"base watchdog: motion without an observed command (odom={odom_moving} "
+                    f"lidar_d={lm if lm is None else round(lm, 3)}) -> external publisher, not interfering")
         elif not moving:
             self._wd_since = 0.0
 
