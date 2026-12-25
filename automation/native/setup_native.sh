@@ -44,9 +44,13 @@ fi
 if [ -n "$TO_IP" ]; then
   sudo mkdir -p /etc/chrony/sources.d
   printf 'server %s iburst minpoll 4 maxpoll 6 maxdelay 0.06 maxdelaydevratio 2\n' "$TO_IP" | sudo tee /etc/chrony/sources.d/to.sources >/dev/null
-  # Ubuntu's default pool servers stay as fallback (unreachable on the demo LAN anyway)
-  sudo systemctl enable --now chrony >/dev/null 2>&1; sudo chronyc reload sources >/dev/null 2>&1
-  echo "chrony source: $TO_IP"
+  # the TO must be the ONLY source: OWD = TO recv time - robot send time, so the
+  # robot has to follow the TO's clock even when that clock is off true time
+  # (Ubuntu's default pool servers would out-vote it and mark it a falseticker)
+  sudo sed -i -E 's/^(pool|server) /#&/' /etc/chrony/chrony.conf
+  sudo sed -i -E 's#^(sourcedir /run/chrony-dhcp)#\#\1#' /etc/chrony/chrony.conf
+  sudo systemctl enable chrony >/dev/null 2>&1; sudo systemctl restart chrony; sleep 4; sudo chronyc makestep >/dev/null 2>&1
+  echo "chrony source: $TO_IP (only)"
 else
   echo "no TO ip for to_id=$TO_ID: skipped chrony"
 fi

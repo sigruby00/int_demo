@@ -66,8 +66,8 @@ sleep 3
 if ! tmux has-session -t int_demo 2>/dev/null; then
   echo "[INFO] tmux 'int_demo': r_ca_integration.py"
   tmux new-session -d -s int_demo -n shell
-  tmux pipe-pane -t int_demo:1 -o "cat >> $LOG_DIR/int_demo.log"
-  tmux send-keys -t int_demo:1 \
+  tmux pipe-pane -t int_demo -o "cat >> $LOG_DIR/int_demo.log"
+  tmux send-keys -t int_demo \
     "cd $REPO_HOST && while true; do python3 ./r_ca_integration.py; echo '[WARN] r_ca_integration ended, restart in 3s'; sleep 3; done" C-m
 fi
 
@@ -97,13 +97,13 @@ fi
 if ! tmux has-session -t ros_bridge 2>/dev/null; then
   echo "[INFO] tmux 'ros_bridge': webnav/ros/ros_bridge.py"
   tmux new-session -d -s ros_bridge -n shell
-  tmux pipe-pane -t ros_bridge:1 -o "cat >> $LOG_DIR/ros_bridge.log"
+  tmux pipe-pane -t ros_bridge -o "cat >> $LOG_DIR/ros_bridge.log"
   if [ "$NATIVE" = 1 ]; then
     ROS_PREFIX=$(plat prefix)
-    tmux send-keys -t ros_bridge:1 \
+    tmux send-keys -t ros_bridge \
       "cd $REPO_HOST && while true; do /bin/bash -c '$ROS_PREFIX python3 webnav/ros/ros_bridge.py'; echo '[WARN] ros_bridge ended, retry in 3s'; sleep 3; done" C-m
   else
-    tmux send-keys -t ros_bridge:1 \
+    tmux send-keys -t ros_bridge \
       "while true; do docker exec -u ubuntu -w $REPO_DOCKER $DOCKER_NAME /bin/zsh -c 'source $ROS_WS/.zshrc; python3 webnav/ros/ros_bridge.py'; echo '[WARN] ros_bridge ended, retry in 3s'; sleep 3; done" C-m
   fi
 fi
@@ -112,22 +112,22 @@ fi
 if ! tmux has-session -t clock_guard 2>/dev/null; then
   echo "[INFO] tmux 'clock_guard': automation/clock_guard.py"
   tmux new-session -d -s clock_guard -n shell
-  tmux pipe-pane -t clock_guard:1 -o "cat >> $LOG_DIR/clock_guard.log"
-  tmux send-keys -t clock_guard:1 \
+  tmux pipe-pane -t clock_guard -o "cat >> $LOG_DIR/clock_guard.log"
+  tmux send-keys -t clock_guard \
     "cd $REPO_HOST && while true; do python3 automation/clock_guard.py; echo '[WARN] clock_guard ended, restart in 3s'; sleep 3; done" C-m
 fi
 if ! tmux has-session -t board_guard 2>/dev/null; then
   echo "[INFO] tmux 'board_guard': automation/board_guard.py"
   tmux new-session -d -s board_guard -n shell
-  tmux pipe-pane -t board_guard:1 -o "cat >> $LOG_DIR/board_guard.log"
-  tmux send-keys -t board_guard:1 \
+  tmux pipe-pane -t board_guard -o "cat >> $LOG_DIR/board_guard.log"
+  tmux send-keys -t board_guard \
     "cd $REPO_HOST && while true; do python3 automation/board_guard.py; echo '[WARN] board_guard ended, restart in 3s'; sleep 3; done" C-m
 fi
 if ! tmux has-session -t robot_web 2>/dev/null; then
   echo "[INFO] tmux 'robot_web': webnav/web/server.py"
   tmux new-session -d -s robot_web -n shell
-  tmux pipe-pane -t robot_web:1 -o "cat >> $LOG_DIR/robot_web.log"
-  tmux send-keys -t robot_web:1 \
+  tmux pipe-pane -t robot_web -o "cat >> $LOG_DIR/robot_web.log"
+  tmux send-keys -t robot_web \
     "cd $REPO_HOST && while true; do python3 webnav/web/server.py; echo '[WARN] web crashed, restart in 3s'; sleep 3; done" C-m
 fi
 
