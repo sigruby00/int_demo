@@ -44,29 +44,21 @@ from action_msgs.srv import CancelGoal
 from ros_robot_controller_msgs.msg import MotorsState, MotorState
 
 
-def _local_settings():
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "config", "local_settings.json")
-    try:
-        with open(p) as f:
-            d = json.load(f)
-            return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-_LS = _local_settings()
+# platform defaults (DOCKER: /scan_raw; NATIVE: /ldlidar_node/scan) + local_settings.json
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))      # .../webnav
+from config import platform as _plat   # noqa: E402  (stdlib only, safe inside the container)
 
 
 def _cfg(env, key, default):
-    return os.environ.get(env) or _LS.get(key) or default
+    return os.environ.get(env) or _plat.LOCAL.get(key) or default
 
 
 HOST_IP = "127.0.0.1"
 TELEMETRY_PORT = 9000       # ROS side -> host
 COMMAND_PORT = 9002         # host -> ROS side
-CMD_VEL_TOPIC = _cfg("INT_DEMO_CMD_VEL_TOPIC", "cmd_vel_topic", "/controller/cmd_vel")
-SCAN_TOPIC = _cfg("INT_DEMO_SCAN_TOPIC", "scan_topic", "/scan_raw")
+CMD_VEL_TOPIC = _cfg("INT_DEMO_CMD_VEL_TOPIC", "cmd_vel_topic", _plat.CMD_VEL_TOPIC)
+SCAN_TOPIC = _cfg("INT_DEMO_SCAN_TOPIC", "scan_topic", _plat.SCAN_TOPIC)
 MOTOR_TOPIC = "/ros_robot_controller/set_motor"
 RRC_DEVICE = _cfg("INT_DEMO_RRC_DEVICE", "rrc_device", "/dev/rrc")   # motor board serial (USB CDC), same as the SDK
 if not os.path.exists(RRC_DEVICE) and os.path.exists("/dev/ttyACM0"):
