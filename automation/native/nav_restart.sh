@@ -9,7 +9,8 @@
 # Built on the robot's own ~/workspace/nav2 scripts (NAV_DIR), which carry its
 # tuning: start_localization.sh (slam_toolbox localization on MAPS_DIR/MAP),
 # start_nav.sh / stop_nav.sh (Nav2 + scan filter + speed zones).
-set -u
+# (no `set -u`: the ROS setup.bash files reference unset variables)
+set +u
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MAP=${1:?usage: nav_restart.sh MAP [x y yaw]}; X=${2:-0}; Y=${3:-0}; T=${4:-0}
 NAV_DIR=$(python3 "$REPO/webnav/config/platform.py" nav_dir 2>/dev/null); NAV_DIR=${NAV_DIR:-$HOME/workspace/nav2}
