@@ -15,13 +15,15 @@ Detection (every 0.5 s):
 Reaction:
   1. stop frames to /dev/rrc (the symlink follows the re-enumerated node) at
      10 Hz for RECOVER_S, mission stop through the web API,
-  2. restart the container (so its /dev shows the new node) and the bringup
-     service (start_node) so the controller re-opens the board,
+  2. restart the ROS stack (docker: the container, so its /dev shows the new
+     node, + the bringup service start_node; native: robot-demo.service) so the
+     controller re-opens the board,
   3. keep sending stop frames until the battery reports flow again.
 """
 import json, os, subprocess, sys, time, urllib.request
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "webnav"))
 from robot import base_failsafe as fs
+from config import platform
 
 LINK_DEAD_S = 3.0
 RECOVER_S = 4.0
@@ -49,10 +51,15 @@ def post(path):
 
 
 def rrc_target():
-    try:
-        return os.path.realpath("/dev/rrc")
-    except Exception:
-        return None
+    """Current motor-board serial node: /dev/rrc (udev symlink on the MentorPi
+    image) or the raw /dev/ttyACM0 on a stock Ubuntu image. None = unplugged."""
+    for dev in ("/dev/rrc", "/dev/ttyACM0"):
+        if os.path.exists(dev):
+            try:
+                return os.path.realpath(dev)
+            except Exception:
+                return dev
+    return None
 
 
 def stop_burst(seconds):
@@ -83,10 +90,11 @@ def main():
         last = cur
         log("mission stop:", post("/api/mission/stop"))
         n = stop_burst(RECOVER_S); log(f"{n} stop frames sent to {cur}")
-        log("restarting MentorPi container + bringup (start_node)...")
-        subprocess.run(["docker", "restart", "MentorPi"], timeout=120, check=False)
+        log(f"restarting {platform.stack_name()}" + ("" if platform.NATIVE else " + bringup (start_node)") + "...")
+        platform.restart_stack(timeout=180)
         stop_burst(2.0)
-        subprocess.run(["sudo", "-n", "systemctl", "restart", "start_node"], timeout=60, check=False)
+        if not platform.NATIVE:
+            subprocess.run(["sudo", "-n", "systemctl", "restart", "start_node"], timeout=60, check=False)
         # keep the base stopped until the controller talks to the board again
         t0 = time.time()
         while time.time() - t0 < 90:

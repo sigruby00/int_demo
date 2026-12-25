@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-test for the base watchdog in webnav/ros/ros_bridge_docker.py.
+"""Self-test for the base watchdog in webnav/ros/ros_bridge.py.
 Run INSIDE the MentorPi container (ROS env sourced), robot with >= 1 m of free
 space in front, nothing else commanding the base:
 

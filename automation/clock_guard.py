@@ -5,11 +5,14 @@ A system-clock jump (chrony stepping to the TO's clock) breaks ROS: the lidar
 driver keeps stamping scans with the old time base, AMCL/costmap drop every
 scan ("earlier than all the data in the transform cache"), and nav2 drives on
 odometry alone. Detect a jump (wall clock vs monotonic clock diverge by more
-than STEP_S between two polls), stop any running route, and restart the
-MentorPi container so bringup + lidar come back on the corrected clock. The
-web UI mission message tells the operator to re-select the map and Set pose.
+than STEP_S between two polls), stop any running route, and restart the ROS
+stack (MentorPi container, or the native robot-demo.service) so bringup + lidar
+come back on the corrected clock. The web UI mission message tells the operator
+to re-select the map and Set pose.
 """
-import json, subprocess, time, urllib.request
+import json, os, subprocess, sys, time, urllib.request
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "webnav"))
+from config import platform
 
 STEP_S = 1.0
 POLL_S = 3.0
@@ -39,13 +42,13 @@ def main():
         ref = now
         if abs(jump) < STEP_S:
             continue
-        log(f"SYSTEM CLOCK STEPPED by {jump:+.1f}s -> stopping route, restarting MentorPi container")
+        log(f"SYSTEM CLOCK STEPPED by {jump:+.1f}s -> stopping route, restarting {platform.stack_name()}")
         log("mission stop:", post("/api/mission/stop"))
         try:
-            subprocess.run(["docker", "restart", "MentorPi"], timeout=120, check=False)
-            log("container restarted; operator must re-select the map and Set pose")
+            ok = platform.restart_stack(timeout=180)
+            log(f"{platform.stack_name()} restart {'ok' if ok else 'FAILED'}; operator must re-select the map and Set pose")
         except Exception as e:
-            log(f"container restart failed: {e}")
+            log(f"stack restart failed: {e}")
         ref = time.time() - time.monotonic()       # re-base after the restart
 
 

@@ -52,9 +52,36 @@ SERVER_URL = "http://10.100.30.241:6789"  # JGN (NeuroRAT Server)
 # SERVER_URL = "https://877fe9913d2c.ngrok.app" # JGN (NeuroRAT Server)
 WEBNAV_URL = "http://127.0.0.1:8081"      # local webnav web server (per-Pi UI)
 STATUS_PERIOD_S = 3.0                      # compact telemetry push to central dashboard
-USE_INTERFACE_ETH = "eth0"
-USE_INTERFACE_WLAN = "wlan0"
-CAMERA_DEVICE = "/dev/video2"
+USE_INTERFACE_ETH = getattr(cfg, "eth_iface", "eth0")
+# robot-own Wi-Fi (WiFi2). MentorPi image: wlan0. Native Ubuntu image: the PCIe/USB
+# adapter keeps its predictable name (e.g. wlp1s0) -> set `wlan_iface` in config.py
+USE_INTERFACE_WLAN = getattr(cfg, "wlan_iface", "wlan0")
+
+
+def _detect_camera_device(preferred="/dev/video2"):
+    """H.264-capable V4L2 node for the TO stream. MentorPi image: /dev/video2.
+    Native image (one USB camera): the first /dev/videoN that lists an H264
+    format (v4l2-ctl). config.py `camera_device` overrides."""
+    forced = getattr(cfg, "camera_device", None)
+    if forced:
+        return forced
+    if os.path.exists(preferred):
+        return preferred
+    for n in range(0, 10):
+        dev = f"/dev/video{n}"
+        if not os.path.exists(dev):
+            continue
+        try:
+            out = subprocess.run(["v4l2-ctl", "-d", dev, "--list-formats"],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except Exception:
+            continue
+        if "H264" in out:
+            return dev
+    return preferred
+
+
+CAMERA_DEVICE = _detect_camera_device()
 CAMERA_WIDTH = 1280
 CAMERA_HEIGHT = 720
 CAMERA_FPS = 30
@@ -101,10 +128,12 @@ def select_to_destination(iface):
 
 # 인터페이스별 GW 오버라이드
 GW_OVERRIDE = {
-    "wlan0": "10.100.61.141",   # WiFi2 (robot's own Wi-Fi) gateway
-    "eth0": "192.168.11.1",     # 필요하면 다른 인터페이스도 지정 가능
+    USE_INTERFACE_WLAN: "10.100.61.141",   # WiFi2 (robot's own Wi-Fi) gateway
+    # eth0: "" = use the eth0 default gateway (CA terminal LAN, e.g. 192.168.31.1);
+    # the fleet image keeps its historical value via the default below
+    USE_INTERFACE_ETH: getattr(cfg, "eth_gw", "192.168.11.1"),
 }
-print(TARGET_TO_IP)
+print(f"[init] CA{ca_id} TO{to_id} -> {TARGET_TO_IP}  eth={USE_INTERFACE_ETH} wlan={USE_INTERFACE_WLAN} camera={CAMERA_DEVICE}")
 
 robot_id = ca_id
 scan_lock = threading.Lock()
@@ -983,7 +1012,7 @@ UPLINK_WIFI2_GRACE_S = 30.0    # wlan0 down this long while on wifi2 -> fall bac
 
 def _wlan0_route_ok():
     got = sh(["ip", "route", "get", TARGET_TO_IP], check=False, capture=True) or ""
-    return "dev wlan0" in got and get_ip_from_interface(USE_INTERFACE_WLAN) == ROBOT_WIFI_IP
+    return f"dev {USE_INTERFACE_WLAN}" in got and get_ip_from_interface(USE_INTERFACE_WLAN) == ROBOT_WIFI_IP
 
 
 def uplink_guard_loop():

@@ -30,6 +30,9 @@ class Camera:
         except Exception as e:
             print(f"[camera] opencv unavailable: {e}")
             return
+        if not settings.CAMERA_DEVICE:
+            print("[camera] preview disabled (preview_camera is null)")
+            return
         while self._running:
             if self._cap is None:
                 self._cap = cv2.VideoCapture(settings.CAMERA_DEVICE)

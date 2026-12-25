@@ -1,0 +1,14 @@
+{
+  "_comment": "copy to local_settings.json (gitignored). Every key is optional; omit to auto-detect.",
+  "native": true,
+  "default_map": "room4",
+  "maps_dir": "~/workspace/maps",
+  "nav_dir": "~/workspace/nav2",
+  "stack_service": "robot-demo.service",
+  "ros_setup": ["/opt/ros/jazzy/setup.bash", "~/workspace/ros2_ws/install/local_setup.bash"],
+  "ros_env": {"MACHINE_TYPE": "MentorPi_Mecanum"},
+  "scan_topic": "/ldlidar_node/scan",
+  "cmd_vel_topic": "/controller/cmd_vel",
+  "preview_camera": null,
+  "wlan_sense_iface": "wlp1s0"
+}

@@ -1,14 +1,21 @@
 """Robot control: teleop driving, waypoint navigation, and SLAM-map selection.
 
-All robot motion goes through the DockerBridge to the ROS2 stack. Map switching
-is done by (re)launching the navigation stack inside the MentorPi container with
-the chosen map.
+All robot motion goes through the UDP bridge to the ROS2 stack. Map switching:
+  docker : restart the MentorPi container and launch navigation.launch.py with
+           the chosen map as the sole ROS graph.
+  native : keep controller + LiDAR running; relaunch slam_toolbox localization
+           on the chosen map and Nav2 (automation/native/nav_restart.sh, built
+           on the robot's own ~/workspace/nav2 scripts).
 """
+import os
 import subprocess
 import threading
 import time
 
-from config import settings
+from config import settings, platform
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+NAV_RESTART_SH = os.path.join(REPO_DIR, "automation", "native", "nav_restart.sh")
 
 ARRIVE_RADIUS = 0.5         # m: within this of a waypoint counts as "arrived" (nav2 tol. 0.25)
 WAYPOINT_TIMEOUT = 90.0     # s: give up on a waypoint after this long
@@ -20,6 +27,7 @@ class Control:
         self.bridge = bridge
         self.recorder = None            # set by web server; captures teleop for record/replay
         self._current_map = None
+        self._map_busy = False          # native: nav_restart.sh in progress
         self._last_drive = 0.0
         # mission (ordered waypoint route) state
         self._mission = {"running": False, "route": [], "index": -1,
@@ -216,6 +224,8 @@ class Control:
         """
         if map_name not in self.list_maps():
             return False, f"unknown map: {map_name}"
+        if platform.NATIVE:
+            return self._select_map_native(map_name)
 
         def _worker():
             # 1) clean slate: restart the container (kills all prior ROS nodes)
@@ -236,8 +246,41 @@ class Control:
         threading.Thread(target=_worker, daemon=True).start()
         return True, map_name
 
+    def _select_map_native(self, map_name):
+        """Native ROS 2: if slam_toolbox already localizes on `map_name` and Nav2
+        is active (boot bringup), just adopt it; otherwise relaunch localization
+        + Nav2 on that map (controller/LiDAR keep running). Pose is set later via
+        /initialpose (set_initial_pose), so localization starts at the origin."""
+        if self._map_busy:
+            return False, "map switch already in progress"
+        if platform.loaded_map() == map_name and platform.nav2_running():
+            self._current_map = map_name
+            return True, map_name
+        if not os.path.exists(NAV_RESTART_SH):
+            return False, f"missing {NAV_RESTART_SH}"
+
+        def _worker():
+            self._map_busy = True
+            try:
+                log = open("/tmp/nav_restart.log", "ab")
+                subprocess.run(["/bin/bash", NAV_RESTART_SH, map_name], stdout=log, stderr=log,
+                               timeout=400, check=False)
+            except Exception as e:
+                print(f"[control] nav_restart failed: {e}", flush=True)
+            finally:
+                self._map_busy = False
+
+        self._current_map = map_name
+        threading.Thread(target=_worker, daemon=True).start()
+        return True, map_name
+
     def current_map(self):
+        if self._current_map is None and platform.NATIVE:
+            self._current_map = platform.loaded_map()       # boot bringup's map
         return self._current_map
+
+    def map_busy(self):
+        return self._map_busy
 
     def default_map(self):
         """Preferred map preselected in the web nav dropdown. Uses

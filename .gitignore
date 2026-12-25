@@ -8,3 +8,4 @@
 __pycache__/
 *.pyc
 /webnav/config/trajectories.json
+/webnav/config/local_settings.json

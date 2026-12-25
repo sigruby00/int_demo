@@ -10,7 +10,11 @@ UDP bridge. The robot id is inherited from int_demo's per-robot `config.py`
 import json
 import os
 
+from config import platform
+
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOCAL = platform.LOCAL                 # webnav/config/local_settings.json (per robot)
+NATIVE = platform.NATIVE               # True: ROS 2 runs on the host (no Docker)
 
 # ---- robot identity -------------------------------------------------------
 # Persisted in config/robot_id.json; editable from the web UI. Default 1.
@@ -60,7 +64,7 @@ def set_robot_id(n):
 
 # ---- network interfaces (Wi-Fi sensing) ----------------------------------
 # wlan1 is the interface whose association actually moves / is measured.
-WLAN_SENSE_IFACE = "wlan1"
+WLAN_SENSE_IFACE = LOCAL.get("wlan_sense_iface", "wlan1")
 MOVING_AVG_N = 5                      # RSSI smoothing window (scan samples)
 SENSE_PERIOD_S = 0.5                  # sensing/print cadence
 SCAN_PERIOD_S = 10.0                  # active wpa_cli scan cadence
@@ -73,16 +77,21 @@ BRIDGE_SEND_PORT = 9002              # host -> docker (commands)
 BRIDGE_RECV_PORT = 9000             # docker -> host (telemetry)
 
 # ---- MentorPi docker / ROS2 ----------------------------------------------
-DOCKER_NAME = "MentorPi"
-ROS_WS = "/home/ubuntu/ros2_ws"
-# Maps live in the docker workspace (synced from ./config/maps on boot).
-MAPS_DIR = os.path.join(BASE_DIR, "config", "maps")
+DOCKER_NAME = platform.DOCKER_NAME
+ROS_WS = "/home/ubuntu/ros2_ws"              # inside the container (docker mode)
+# docker : maps live in ./config/maps (synced into the container workspace on boot)
+# native : maps live in the robot's own workspace (~/workspace/maps: .yaml/.pgm
+#          for the UI + .posegraph/.data for slam_toolbox localization)
+MAPS_DIR = platform.MAPS_DIR_NATIVE if NATIVE else os.path.join(BASE_DIR, "config", "maps")
 # Default SLAM map: preselected in the web nav dropdown so "Load nav" uses it by
 # default. Falls back to the first available map if this one isn't present.
-DEFAULT_MAP = "yrp_4f_latest"
+# native: local_settings "default_map", else the map the boot bringup loaded.
+DEFAULT_MAP = LOCAL.get("default_map") or (platform.loaded_map() if NATIVE else None) or "yrp_4f_latest"
 
 # ---- camera (local preview only, no server streaming) --------------------
-CAMERA_DEVICE = "/dev/video0"
+# local_settings "preview_camera": null disables the preview (single-camera robot
+# where GStreamer already owns the only video node).
+CAMERA_DEVICE = LOCAL.get("preview_camera", "/dev/video0")
 CAMERA_WIDTH = 640
 CAMERA_HEIGHT = 480
 CAMERA_FPS = 15

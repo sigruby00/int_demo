@@ -1,7 +1,11 @@
 #!/bin/bash
 SERVICE_NAME="int_demo"
-SCRIPT_PATH="/home/pi/docker/tmp/int_demo/automation/auto_start.sh"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"     # repo root (any checkout path)
+SCRIPT_PATH="$REPO/automation/auto_start.sh"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+RUN_USER="${SUDO_USER:-$(id -un)}"
+RUN_HOME="$(getent passwd "$RUN_USER" | cut -d: -f6)"
+RUN_SHELL="$(getent passwd "$RUN_USER" | cut -d: -f7)"
 
 echo "[INFO] Creating systemd service for Int Demo..."
 
@@ -9,7 +13,9 @@ echo "[INFO] Creating systemd service for Int Demo..."
 sudo tee "$SERVICE_FILE" > /dev/null <<EOF
 [Unit]
 Description=Start Int Demo Automation Script
-After=network-online.target NetworkManager.service docker.service
+# docker.service / robot-demo.service: whichever exists on this robot (the ROS
+# stack); a missing unit in After= is ignored by systemd
+After=network-online.target NetworkManager.service docker.service robot-demo.service
 Wants=network-online.target
 
 [Service]
@@ -21,10 +27,10 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 KillMode=process
-User=pi
-WorkingDirectory=/home/pi/docker/tmp/int_demo
-Environment=HOME=/home/pi SHELL=/bin/zsh PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-ExecStart=/bin/bash /home/pi/docker/tmp/int_demo/automation/auto_start.sh
+User=$RUN_USER
+WorkingDirectory=$REPO
+Environment=HOME=$RUN_HOME SHELL=$RUN_SHELL PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+ExecStart=/bin/bash $SCRIPT_PATH
 StandardOutput=journal
 StandardError=journal
 
