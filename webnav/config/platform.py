@@ -123,6 +123,11 @@ def restart_stack(timeout=180):
         else:
             r = subprocess.run(["docker", "restart", DOCKER_NAME], timeout=timeout, check=False,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if NATIVE and r.returncode == 0:
+            # the bridge survives a native stack restart but its DDS matches to the
+            # relaunched controller/odom publishers can go stale (Fast-DDS SHM):
+            # end it, the resilient tmux loop relaunches it against the new graph
+            subprocess.run(["pkill", "-f", "python3 webnav/ros/ros_bridge.py"], check=False)
         return r.returncode == 0
     except Exception as e:
         print(f"[platform] restart_stack failed: {e}", flush=True)
