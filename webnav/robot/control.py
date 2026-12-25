@@ -208,9 +208,15 @@ class Control:
     # ---- SLAM map selection ---------------------------------------------
     def list_maps(self):
         """Available maps (by .yaml stem) in the maps dir."""
-        import glob, os
-        return sorted(os.path.splitext(os.path.basename(p))[0]
-                      for p in glob.glob(os.path.join(settings.MAPS_DIR, "*.yaml")))
+        import glob
+        names = []
+        for y in glob.glob(os.path.join(settings.MAPS_DIR, "*.yaml")):
+            stem = os.path.splitext(os.path.basename(y))[0]
+            # a map = yaml + occupancy image (skips waypoints.yaml, params, ...)
+            if os.path.exists(os.path.join(settings.MAPS_DIR, stem + ".pgm")) or \
+               os.path.exists(os.path.join(settings.MAPS_DIR, stem + ".png")):
+                names.append(stem)
+        return sorted(names)
 
     def select_map(self, map_name):
         """Launch the navigation stack for `map_name` as the SOLE ROS graph.

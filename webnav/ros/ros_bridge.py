@@ -60,6 +60,7 @@ COMMAND_PORT = 9002         # host -> ROS side
 CMD_VEL_TOPIC = _cfg("INT_DEMO_CMD_VEL_TOPIC", "cmd_vel_topic", _plat.CMD_VEL_TOPIC)
 SCAN_TOPIC = _cfg("INT_DEMO_SCAN_TOPIC", "scan_topic", _plat.SCAN_TOPIC)
 MOTOR_TOPIC = "/ros_robot_controller/set_motor"
+BASE_FRAME = _cfg("INT_DEMO_BASE_FRAME", "base_frame", "base_footprint")
 RRC_DEVICE = _cfg("INT_DEMO_RRC_DEVICE", "rrc_device", "/dev/rrc")   # motor board serial (USB CDC), same as the SDK
 if not os.path.exists(RRC_DEVICE) and os.path.exists("/dev/ttyACM0"):
     RRC_DEVICE = "/dev/ttyACM0"       # no udev symlink on a stock Ubuntu image
@@ -147,6 +148,32 @@ class Sampler(Node):
         t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         self.loc = (t, p.x, p.y, _yaw(q))
+
+    def seed_loc_from_tf(self):
+        """Localizers publish their pose only when a scan is processed: AMCL and
+        slam_toolbox stay silent while the robot stands still, so a bridge started
+        (or a pose set) on a stationary robot has no map pose for the UI/mission
+        loop. Read map->BASE_FRAME once from TF (one short tf2_echo subprocess, no
+        100 Hz /tf listener in Python) and use it as the localisation sample."""
+        import subprocess
+        try:
+            out = subprocess.run(["ros2", "run", "tf2_ros", "tf2_echo", "map", BASE_FRAME],
+                                 capture_output=True, text=True, timeout=5).stdout
+        except Exception:
+            return False
+        x = y = yaw = None
+        for line in out.splitlines():
+            t = line.strip()
+            if t.startswith("- Translation:"):
+                v = t.split("[", 1)[1].split("]")[0].split(",")
+                x, y = float(v[0]), float(v[1])
+            elif "RPY (radian)" in t:
+                yaw = float(t.split("[", 1)[1].split("]")[0].split(",")[2])
+        if x is None or yaw is None or not self._odom_hist:
+            return False
+        self.loc = (self._odom_hist[-1][0], x, y, yaw)   # paired with the newest odom sample
+        self.loc_wall = time.time()
+        return True
 
     def map_pose(self):
         """map->base now = loc(t_a) (+) odom(now) (-) odom(t_a)  (2-D)."""
@@ -241,6 +268,23 @@ class PoseSender(Node):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.pos = {"x": 0.0, "y": 0.0, "yaw": 0.0}
         self.create_timer(0.5, self._tick)
+        self._seed_due = time.time() + 5.0      # first TF seed shortly after start
+        self.create_timer(1.0, self._seed_tick)
+
+    def request_seed(self, delay=3.0):
+        """Ask for a TF-based pose seed (used after /initialpose)."""
+        self._seed_due = time.time() + delay
+
+    def _seed_tick(self):
+        now = time.time()
+        if self._seed_due and now >= self._seed_due:
+            self._seed_due = None
+            ok = self.sampler.seed_loc_from_tf()
+            self.get_logger().info(f"map pose seeded from TF: {'ok' if ok else 'unavailable'}")
+            if not ok:
+                self._seed_due = now + 20.0            # TF not up yet: retry
+        elif self._seed_due is None and self.sampler.loc is None:
+            self._seed_due = now + 20.0                # still no localisation: keep trying
 
     def _tick(self):
         self.sampler.poll()
@@ -262,9 +306,10 @@ class PoseSender(Node):
 
 
 class CommandReceiver(Node):
-    def __init__(self, sampler):
+    def __init__(self, sampler, pose_sender=None):
         super().__init__("tus_command_receiver")
         self.sampler = sampler
+        self.pose_sender = pose_sender
         self.cmd_vel = self.create_publisher(Twist, CMD_VEL_TOPIC, 30)
         self.initpose_pub = self.create_publisher(
             PoseWithCovarianceStamped, "/initialpose", 10)
@@ -599,6 +644,11 @@ class CommandReceiver(Node):
         msg.pose.covariance = cov
         self.initpose_pub.publish(msg)
         self.get_logger().info(f"set initial pose ({x:.2f}, {y:.2f}, {yaw:.2f})")
+        # the localizer republishes only on the next processed scan; a stationary
+        # robot would keep showing the old pose -> re-read map->base from TF
+        self.sampler.loc = None
+        if self.pose_sender is not None:
+            self.pose_sender.request_seed(3.0)
 
 
     def _goal_state(self, active=None, result=None):
@@ -731,8 +781,9 @@ def main():
     rclpy.init()
     sampler = Sampler()
     executor = SingleThreadedExecutor()
-    executor.add_node(PoseSender(sampler))
-    executor.add_node(CommandReceiver(sampler))
+    pose_sender = PoseSender(sampler)
+    executor.add_node(pose_sender)
+    executor.add_node(CommandReceiver(sampler, pose_sender))
     try:
         executor.spin()
     except KeyboardInterrupt:

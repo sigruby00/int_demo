@@ -7,7 +7,7 @@
 #
 # What it does
 #   1. apt: tmux chrony python3-socketio python3-websocket python3-flask
-#           python3-pygame iptables iw wpasupplicant v4l-utils
+#           python3-pygame iptables iw wpasupplicant v4l-utils gstreamer (h264parse/rtph264pay)
 #   2. passwordless sudo for the robot user (r_ca_integration uses sudo -n for
 #      ip route / iptables / nmcli / iw, like the fleet image)
 #   3. chrony -> the robot's TO (OWD measurement needs robot/TO clocks in sync)
@@ -25,7 +25,8 @@ export DEBIAN_FRONTEND=noninteractive
 echo "== 1. packages"
 sudo apt-get -q update
 sudo apt-get -q -y install tmux chrony python3-socketio python3-websocket python3-flask \
-     python3-pygame python3-psutil python3-serial python3-opencv python3-yaml iptables iw wpasupplicant v4l-utils
+     python3-pygame python3-psutil python3-serial python3-opencv python3-yaml iptables iw wpasupplicant v4l-utils \
+     gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
 
 echo "== 2. passwordless sudo for $ME"
 echo "$ME ALL=(ALL) NOPASSWD: ALL" | sudo tee /etc/sudoers.d/010_${ME}-nopasswd >/dev/null
