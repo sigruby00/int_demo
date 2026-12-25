@@ -56,6 +56,20 @@ else
   echo "no TO ip for to_id=$TO_ID: skipped chrony"
 fi
 
+echo "== 3b. ROS stack waits for the clock step at boot"
+# a chrony step while slam_toolbox/nav2 run makes them drop every scan (TF cache
+# in the future) -> order the robot's bringup unit after chrony-wait
+STACK=$(python3 "$REPO/webnav/config/platform.py" service 2>/dev/null); STACK=${STACK:-robot-demo.service}
+if systemctl cat "$STACK" >/dev/null 2>&1; then
+  sudo mkdir -p "/etc/systemd/system/$STACK.d"
+  printf '[Unit]\n# int_demo: step the clock to the TO (chrony) BEFORE the ROS stack starts\nAfter=chrony-wait.service time-sync.target\nWants=chrony-wait.service\n' \
+    | sudo tee "/etc/systemd/system/$STACK.d/10-clock.conf" >/dev/null
+  sudo systemctl enable chrony-wait.service >/dev/null 2>&1; sudo systemctl daemon-reload
+  echo "$STACK ordered after chrony-wait"
+else
+  echo "no $STACK unit: skipped"
+fi
+
 echo "== 4. per-robot config"
 if [ ! -f "$REPO/config.py" ]; then
   printf 'ca_id = %s\nto_id = %s\nwlan_iface = "%s"   # robot-own Wi-Fi (WiFi2) interface\neth_gw = ""           # "" = use eth0 default gateway (CA terminal LAN)\n' "$CA_ID" "$TO_ID" "$WLAN" > "$REPO/config.py"
